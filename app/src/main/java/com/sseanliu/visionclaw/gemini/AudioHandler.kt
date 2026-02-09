@@ -6,9 +6,20 @@ import android.media.AudioManager
 import android.media.AudioRecord
 import android.media.AudioTrack
 import android.media.MediaRecorder
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import java.util.concurrent.LinkedBlockingQueue
 
 class AudioHandler {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     // Config for Gemini Live input (16kHz PCM)
     private val inputSampleRate = 16000
     private val inputChannelConfig = AudioFormat.CHANNEL_IN_MONO
@@ -26,16 +37,25 @@ class AudioHandler {
 
     private var audioRecord: AudioRecord? = null
     private var audioTrack: AudioTrack? = null
-    private var isRecording = false
-    private var isPlaybackActive = false
+    private var recordingJob: Job? = null
+    private var playbackJob: Job? = null
+
+    // Flow for audio data stream
+    private val _audioDataFlow = MutableSharedFlow<ByteArray>(replay = 0, extraBufferCapacity = 10)
+    val audioDataFlow: SharedFlow<ByteArray> = _audioDataFlow.asSharedFlow()
 
     // Circular buffer for audio playback queue (max ~10 seconds of audio)
     private val playbackQueue = LinkedBlockingQueue<ByteArray>(100)
-    private var playbackThread: Thread? = null
 
-    fun startRecording(onAudioData: (ByteArray) -> Unit) {
+    /**
+     * Start recording audio at 16kHz.
+     * Audio data is emitted via audioDataFlow.
+     */
+    fun startRecording() {
+        if (recordingJob?.isActive == true) return
+
         try {
-             // Permission check should be done before calling this
+            // Permission check should be done before calling this
             audioRecord = AudioRecord(
                 MediaRecorder.AudioSource.MIC,
                 inputSampleRate,
@@ -45,24 +65,31 @@ class AudioHandler {
             )
 
             audioRecord?.startRecording()
-            isRecording = true
 
-            Thread {
+            recordingJob = scope.launch {
                 val buffer = ByteArray(inputBufferSize)
-                while (isRecording) {
+                while (isActive) {
                     val read = audioRecord?.read(buffer, 0, inputBufferSize) ?: 0
                     if (read > 0) {
-                        onAudioData(buffer.copyOf(read))
+                        // Emit to Flow
+                        _audioDataFlow.emit(buffer.copyOf(read))
                     }
                 }
-            }.start()
+            }
         } catch (e: SecurityException) {
+            e.printStackTrace()
+        } catch (e: Exception) {
             e.printStackTrace()
         }
     }
 
+    /**
+     * Stop recording audio.
+     */
     fun stopRecording() {
-        isRecording = false
+        recordingJob?.cancel()
+        recordingJob = null
+
         audioRecord?.stop()
         audioRecord?.release()
         audioRecord = null
@@ -73,7 +100,7 @@ class AudioHandler {
      * Must be called before queueAudio().
      */
     fun startPlayback() {
-        if (isPlaybackActive) return
+        if (playbackJob?.isActive == true) return
 
         try {
             // Initialize AudioTrack for 24kHz playback
@@ -96,26 +123,26 @@ class AudioHandler {
                 .build()
 
             audioTrack?.play()
-            isPlaybackActive = true
 
-            // Start playback thread that consumes from queue
-            playbackThread = Thread {
-                while (isPlaybackActive) {
+            // Start playback coroutine that consumes from queue
+            playbackJob = scope.launch {
+                while (isActive) {
                     try {
                         // Block until audio data is available (with timeout)
                         val audioData = playbackQueue.poll(100, java.util.concurrent.TimeUnit.MILLISECONDS)
                         if (audioData != null && audioData.isNotEmpty()) {
                             audioTrack?.write(audioData, 0, audioData.size)
                         }
-                    } catch (e: InterruptedException) {
+                    } catch (e: Exception) {
+                        if (isActive) {
+                            e.printStackTrace()
+                        }
                         break
                     }
                 }
             }
-            playbackThread?.start()
         } catch (e: Exception) {
             e.printStackTrace()
-            isPlaybackActive = false
         }
     }
 
@@ -124,7 +151,7 @@ class AudioHandler {
      * Audio will be played as soon as possible.
      */
     fun queueAudio(audioData: ByteArray) {
-        if (!isPlaybackActive) return
+        if (playbackJob?.isActive != true) return
         if (audioData.isEmpty()) return
 
         // Add to queue, dropping oldest if queue is full
@@ -139,10 +166,8 @@ class AudioHandler {
      * Stop audio playback and clear the queue.
      */
     fun stopPlayback() {
-        isPlaybackActive = false
-        playbackThread?.interrupt()
-        playbackThread?.join(500) // Wait up to 500ms for thread to finish
-        playbackThread = null
+        playbackJob?.cancel()
+        playbackJob = null
 
         playbackQueue.clear()
 
@@ -160,10 +185,11 @@ class AudioHandler {
     }
 
     /**
-     * Clean up all audio resources.
+     * Clean up all audio resources and cancel all coroutines.
      */
     fun release() {
         stopRecording()
         stopPlayback()
+        scope.cancel()
     }
 }
