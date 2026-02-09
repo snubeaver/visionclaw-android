@@ -35,9 +35,16 @@ import java.util.concurrent.TimeUnit
  * - Video frame streaming (JPEG images)
  * - Server response parsing (audio, text, tool calls)
  * - Automatic reconnection with exponential backoff
+ *
+ * @param audioHandler The AudioHandler for recording and playback integration
  */
-class GeminiLiveService {
+class GeminiLiveService(
+    private val audioHandler: AudioHandler
+) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    private var audioStreamJob: Job? = null
+    private var playbackStreamJob: Job? = null
 
     private val client = OkHttpClient.Builder()
         .readTimeout(0, TimeUnit.MILLISECONDS) // No timeout for long-lived connections
@@ -102,6 +109,9 @@ class GeminiLiveService {
 
                 // Send setup message immediately after connection
                 sendSetupMessage()
+
+                // Start audio streaming pipelines
+                startAudioStreaming()
             }
 
             override fun onMessage(webSocket: WebSocket, text: String) {
@@ -138,6 +148,8 @@ class GeminiLiveService {
      * Disconnect from Gemini Live API.
      */
     fun disconnect() {
+        stopAudioStreaming()
+
         reconnectJob?.cancel()
         reconnectJob = null
 
@@ -344,6 +356,43 @@ class GeminiLiveService {
             Log.d(TAG, "Tool call received: ${toolCall.functionCalls.size} calls")
             _toolCalls.emit(toolCall)
         }
+    }
+
+    /**
+     * Start audio streaming from AudioHandler to Gemini and back.
+     */
+    private fun startAudioStreaming() {
+        // Stop any existing streams
+        stopAudioStreaming()
+
+        // Stream audio from AudioHandler to Gemini
+        audioStreamJob = scope.launch {
+            audioHandler.audioDataFlow.collect { audioData ->
+                if (_connectionState.value == ConnectionState.CONNECTED) {
+                    sendAudio(audioData)
+                }
+            }
+        }
+
+        // Stream audio from Gemini to AudioHandler
+        playbackStreamJob = scope.launch {
+            serverAudio.collect { audioData ->
+                audioHandler.queueAudio(audioData)
+            }
+        }
+
+        Log.d(TAG, "Audio streaming started")
+    }
+
+    /**
+     * Stop audio streaming.
+     */
+    private fun stopAudioStreaming() {
+        audioStreamJob?.cancel()
+        audioStreamJob = null
+        playbackStreamJob?.cancel()
+        playbackStreamJob = null
+        Log.d(TAG, "Audio streaming stopped")
     }
 
     /**
