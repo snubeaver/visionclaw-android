@@ -148,9 +148,10 @@ okhttp: 4.12.0                      // WebSocket client (already present)
 
 ## Known Limitations
 
-1. **API Key in Source**
-   - Currently hardcoded in `GeminiConfig.kt`
-   - TODO: Move to EncryptedSharedPreferences
+1. **API Key Storage** ✅ FIXED
+   - Now uses BuildConfig from local.properties
+   - Never committed to version control
+   - Future: Could add EncryptedSharedPreferences for runtime config
 
 2. **No Persistence**
    - Conversation history not saved

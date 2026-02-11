@@ -44,12 +44,16 @@ visionclaw-android/
 
 1. Visit https://aistudio.google.com/apikey
 2. Create a free API key
-3. Open `app/src/main/java/com/sseanliu/visionclaw/gemini/GeminiConfig.kt`
-4. Replace `YOUR_GEMINI_API_KEY` with your actual key:
+3. Copy `local.properties.template` to `local.properties`:
+   ```bash
+   cp local.properties.template local.properties
+   ```
+4. Edit `local.properties` and add your API key:
+   ```properties
+   GEMINI_API_KEY=AIzaSy...  # Your real key here
+   ```
 
-```kotlin
-const val API_KEY = "AIzaSy..."  // Your real key here
-```
+**Note:** `local.properties` is gitignored and will never be committed to version control. Your API key stays secure on your machine only.
 
 ### 2. Build and Run
 
@@ -165,9 +169,17 @@ adb logcat | grep AudioHandler
 #### Issue: "Connection ERROR"
 **Cause:** Invalid API key or network issue
 **Fix:**
-- Verify API key in GeminiConfig.kt
+- Verify API key in local.properties
 - Check internet connection
 - Try regenerating API key
+- Ensure local.properties exists (copy from local.properties.template)
+
+#### Issue: "GEMINI_API_KEY not set"
+**Cause:** API key not configured in local.properties
+**Fix:**
+- Copy local.properties.template to local.properties
+- Add your API key: `GEMINI_API_KEY=your_key_here`
+- Rebuild the project
 
 #### Issue: No audio output
 **Cause:** Playback not started

@@ -1,5 +1,6 @@
 package com.sseanliu.visionclaw.gemini
 
+import com.sseanliu.visionclaw.BuildConfig
 import com.sseanliu.visionclaw.gemini.models.FunctionDeclaration
 import com.sseanliu.visionclaw.gemini.models.Tool
 import kotlinx.serialization.json.buildJsonObject
@@ -7,14 +8,21 @@ import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
 
 object GeminiConfig {
-    // TODO: Ideally fetch this from BuildConfig or a secure store (EncryptedSharedPreferences)
-    const val API_KEY = "YOUR_GEMINI_API_KEY"
+    // API key loaded from BuildConfig (set in local.properties)
+    val API_KEY: String
+        get() = BuildConfig.GEMINI_API_KEY.ifEmpty {
+            throw IllegalStateException(
+                "GEMINI_API_KEY not set. Add it to local.properties:\n" +
+                "GEMINI_API_KEY=your_api_key_here"
+            )
+        }
 
     // Model configuration
     const val MODEL_NAME = "models/gemini-2.0-flash-exp" // Or gemini-2.5-flash-native-audio-preview when available
 
     // WebSocket URL
-    const val WEBSOCKET_URL = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1alpha.GenerativeService.BidiGenerateContent?key=$API_KEY"
+    val WEBSOCKET_URL: String
+        get() = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1alpha.GenerativeService.BidiGenerateContent?key=$API_KEY"
 
     // System instruction - defines VisionClaw's personality and behavior
     const val SYSTEM_INSTRUCTION = """
